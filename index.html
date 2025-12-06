@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IMEI Scanner (Hybrid)</title>
+<style>
+body{margin:0;font-family:Arial,sans-serif;padding:10px;text-align:center}
+input, button{width:100%;padding:12px;margin:5px 0;font-size:16px}
+#camera-container{position:relative;width:100%;height:300px;background:#000}
+#overlay{position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none}
+</style>
+</head>
+<body>
+<input id="target" type="text" placeholder="Enter target IMEI">
+<button id="captureBtn">Capture & Scan</button>
+<div id="status"></div>
+<div id="camera-container"></div>
+<canvas id="overlay"></canvas>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+<script>
+const targetEl = document.getElementById('target');
+const captureBtn = document.getElementById('captureBtn');
+const cameraContainer = document.getElementById('camera-container');
+const overlay = document.getElementById('overlay');
+const statusEl = document.getElementById('status');
+const overlayCtx = overlay.getContext('2d');
+
+let videoStream;
+
+async function initCamera(){
+  try {
+    videoStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.playsInline = true;
+    video.srcObject = videoStream;
+    cameraContainer.innerHTML='';
+    cameraContainer.appendChild(video);
+    video.addEventListener('loadedmetadata',()=>{
+      overlay.width = video.videoWidth;
+      overlay.height = video.videoHeight;
+    });
+    return video;
+  } catch(e){
+    statusEl.textContent='Camera error: '+e;
+    return null;
+  }
+}
+
+async function captureAndScan(){
+  const target = targetEl.value.trim();
+  if(!target){statusEl.textContent='Enter target IMEI'; return;}
+  const video = cameraContainer.querySelector('video') || await initCamera();
+  if(!video) return;
+
+  // Capture image from video
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video,0,0,canvas.width,canvas.height);
+  const dataURL = canvas.toDataURL();
+
+  // Scan using Quagga.decodeSingle
+  Quagga.decodeSingle({
+    src: dataURL,
+    numOfWorkers:0,
+    inputStream:{size:canvas.width},
+    decoder:{readers:['code_128_reader']},
+    locate:true
+  }, function(result){
+    overlayCtx.clearRect(0,0,overlay.width,overlay.height);
+    if(result && result.codeResult){
+      const code = result.codeResult.code;
+      statusEl.textContent = (code===target)?'MATCHED: '+code:'Detected: '+code;
+
+      // Draw green box for match
+      if(result.line){
+        overlayCtx.strokeStyle = (code===target)?'green':'yellow';
+        overlayCtx.lineWidth = 4;
+        overlayCtx.beginPath();
+        overlayCtx.moveTo(result.line[0].x,result.line[0].y);
+        overlayCtx.lineTo(result.line[1].x,result.line[1].y);
+        overlayCtx.stroke();
+      }
+    } else {
+      statusEl.textContent='No barcode detected';
+    }
+  });
+}
+
+captureBtn.addEventListener('click',captureAndScan);
+window.addEventListener('load',initCamera);
+</script>
+</body>
+</html>
